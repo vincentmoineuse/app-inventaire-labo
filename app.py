@@ -64,6 +64,7 @@ if role_actuel() == "admin":
     pages += [
         st.Page("pages/filtres.py", title="Filtres", icon="🌀"),
         st.Page("pages/dechets.py", title="Évacuation des déchets", icon="♻️"),
+        st.Page("pages/interventions.py", title="Interventions", icon="🛠️"),
         st.Page("pages/donnees_export.py", title="Données & Export", icon="💾"),
     ]
 

@@ -960,3 +960,107 @@ def modifier_ligne_dechet(ligne_id, **champs):
 def supprimer_ligne_dechet(ligne_id):
     _get_client().table("dechets_lignes").delete().eq("id", ligne_id).execute()
     _vider_cache_dechets()
+
+
+# ---------- INTERVENTIONS (demandes de travaux à l'équipe d'ouvriers) ----------
+# Plomberie, électricité, néons, rideaux HS… Une seule petite table (texte seul, quelques dizaines
+# de lignes), lue en une requête mise en cache 6 h, partagée par la page et l'encart de l'accueil,
+# et vidée uniquement après une modification. Aucune image ni aucun fichier.
+
+CATEGORIES_INTERVENTION = ["Plomberie", "Électricité", "Éclairage (néons, ampoules)", "Menuiserie / serrurerie",
+                           "Rideaux / stores / vitrage", "Murs, sols, plafonds", "Mobilier / paillasses",
+                           "Chauffage / ventilation", "Autre"]
+PRIORITES_INTERVENTION = ["Urgente (sécurité)", "Normale", "Peut attendre"]   # de la plus à la moins urgente
+STATUTS_INTERVENTION = ["À demander", "Demandée", "En cours", "Terminée"]
+STATUTS_INTERVENTION_OUVERTS = ("À demander", "Demandée", "En cours")
+_TTL_INTERVENTIONS = 6 * 3600
+
+
+class TableInterventionsManquante(Exception):
+    pass
+
+
+def _exiger_admin_interventions():
+    if st.session_state.get("role") != "admin":
+        raise PermissionError("Suivi des interventions réservé à l'administrateur.")
+
+
+def _vider_cache_interventions():
+    _interventions_brutes.clear()
+
+
+@st.cache_data(ttl=_TTL_INTERVENTIONS, show_spinner=False)
+def _interventions_brutes():
+    try:
+        return (_get_client().table("interventions").select("*").eq("actif", True)
+                .order("id", desc=True).execute().data)
+    except Exception as e:
+        raise TableInterventionsManquante(str(e))
+
+
+def obtenir_interventions(aujourdhui=None):
+    """Toutes les interventions, avec « jours_attente » : jours écoulés depuis la demande à l'équipe
+    (ou depuis le signalement tant qu'elle n'est pas faite), None si l'intervention est terminée.
+    Triées : ouvertes d'abord, par priorité puis par ancienneté ; terminées ensuite, les plus récentes d'abord."""
+    _exiger_admin_interventions()
+    aujourdhui = aujourdhui or date.today()
+    res = []
+    for r in _interventions_brutes():
+        r = dict(r)
+        depart = _en_date(r.get("date_demande")) or _en_date(r.get("date_signalement"))
+        r["jours_attente"] = ((aujourdhui - depart).days if depart and r["statut"] in STATUTS_INTERVENTION_OUVERTS
+                              else None)
+        res.append(r)
+
+    def cle(r):
+        if r["statut"] in STATUTS_INTERVENTION_OUVERTS:
+            prio = PRIORITES_INTERVENTION.index(r["priorite"]) if r.get("priorite") in PRIORITES_INTERVENTION else 1
+            return (0, prio, -(r["jours_attente"] or 0), r["id"])
+        fin = _en_date(r.get("date_realisation")) or date.min
+        return (1, 0, -fin.toordinal(), r["id"])
+    return sorted(res, key=cle)
+
+
+def interventions_pour_accueil():
+    """Interventions ouvertes pour l'encart de l'accueil, ou None si la table n'existe pas encore."""
+    try:
+        return [r for r in obtenir_interventions() if r["statut"] in STATUTS_INTERVENTION_OUVERTS]
+    except TableInterventionsManquante:
+        return None
+
+
+@_ecriture
+def creer_intervention(titre, **champs):
+    row = {"titre": titre, "statut": "À demander", "actif": True,
+           "date_signalement": str(date.today()), **_iso(champs)}
+    _get_client().table("interventions").insert(row).execute()
+    _vider_cache_interventions()
+
+
+@_ecriture
+def modifier_intervention(intervention_id, **champs):
+    if champs:
+        _get_client().table("interventions").update(_iso(champs)).eq("id", intervention_id).execute()
+        _vider_cache_interventions()
+
+
+def changer_statut_intervention(intervention_id, statut, date_evt=None, reference=None):
+    """Fait avancer une intervention. « Demandée » enregistre la date d'envoi de la demande (et son n°
+    de référence éventuel) ; « Terminée » enregistre la date de réalisation ; « À demander » efface les deux."""
+    champs = {"statut": statut}
+    if statut == "À demander":
+        champs.update(date_demande=None, date_realisation=None)
+    elif statut == "Demandée":
+        champs.update(date_demande=date_evt or date.today(), date_realisation=None)
+        if reference:
+            champs["reference_demande"] = reference
+    elif statut == "En cours":
+        champs["date_realisation"] = None
+    elif statut == "Terminée":
+        champs["date_realisation"] = date_evt or date.today()
+    modifier_intervention(intervention_id, **champs)
+
+
+def supprimer_intervention(intervention_id):
+    """Suppression douce (la ligne reste dans la base)."""
+    modifier_intervention(intervention_id, actif=False)

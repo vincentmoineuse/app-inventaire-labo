@@ -101,6 +101,25 @@ with c2:
                                 f"{db._en_date(e['date_prevue']):%d/%m/%Y} (dans {j} j)")
 
 
+        with st.container(border=True):
+            st.subheader("🛠️ Interventions")
+            ouvertes_iv = db.interventions_pour_accueil()
+            if ouvertes_iv is None:
+                st.info("Suivi des interventions pas encore activé (script SQL de la section 6 quinquies de SETUP.md).")
+            elif not ouvertes_iv:
+                st.success("Aucune intervention en attente 👍")
+            else:
+                nb_a_demander = sum(1 for i in ouvertes_iv if i["statut"] == "À demander")
+                nb_attente = sum(1 for i in ouvertes_iv if i["statut"] in ("Demandée", "En cours"))
+                nb_urgentes = sum(1 for i in ouvertes_iv if i.get("priorite") == db.PRIORITES_INTERVENTION[0])
+                if nb_urgentes:
+                    st.markdown(f"🔴 **{nb_urgentes}** urgente{'s' if nb_urgentes > 1 else ''}")
+                if nb_a_demander:
+                    st.markdown(f"⚪ **{nb_a_demander}** à demander à l'équipe")
+                if nb_attente:
+                    plus_ancienne = max((i["jours_attente"] or 0) for i in ouvertes_iv if i["statut"] in ("Demandée", "En cours"))
+                    st.markdown(f"🟡 **{nb_attente}** en attente de l'équipe (la plus ancienne : {plus_ancienne} j)")
+
 st.divider()
 
 session_ouverte = db.obtenir_session_ouverte()
@@ -133,5 +152,6 @@ menu.append("- **🗃️ Fiches FDS** — " + ("rédiger, valider et imprimer le
 if ADMIN:
     menu.append("- **🌀 Filtres** — suivi des filtres des hottes, armoires filtrantes et caissons (échéances, tests de saturation)")
     menu.append("- **♻️ Évacuation des déchets** — un ticket par enlèvement, entrées ajoutées au fil de l'eau, bordereau PDF et registre")
+    menu.append("- **🛠️ Interventions** — liste des travaux à demander à l'équipe d'ouvriers (plomberie, électricité, néons, rideaux…) et suivi")
     menu.append("- **💾 Données & Export** — accès direct au tableau de bord Supabase, export CSV, historique des sessions")
 st.markdown("Utilise le menu à gauche :\n" + "\n".join(menu))
