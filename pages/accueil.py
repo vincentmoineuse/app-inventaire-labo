@@ -154,4 +154,8 @@ if ADMIN:
     menu.append("- **♻️ Évacuation des déchets** — un ticket par enlèvement, entrées ajoutées au fil de l'eau, bordereau PDF et registre")
     menu.append("- **🛠️ Interventions** — liste des travaux à demander à l'équipe d'ouvriers (plomberie, électricité, néons, rideaux…) et suivi")
     menu.append("- **💾 Données & Export** — accès direct au tableau de bord Supabase, export CSV, historique des sessions")
+else:
+    menu.append("- **🌀 Filtres** — état des filtres des hottes et armoires filtrantes")
+    menu.append("- **🛠️ Travaux** — problèmes signalés à l'équipe d'ouvriers et pas encore réglés")
+    menu.append("- **♻️ Déchets** — déchets en attente du prochain enlèvement")
 st.markdown("Utilise le menu à gauche :\n" + "\n".join(menu))
