@@ -429,6 +429,11 @@ code_consultation = "code-a-donner-aux-visiteurs"   # facultatif
 ```
 
 - `mot_de_passe_admin` est **obligatoire** : sans lui, personne ne peut se connecter en administrateur.
+- En mode consultation, trois pages **très simplifiées et en lecture seule** complètent les rubriques
+  habituelles : **🌀 Filtres** (état de chaque appareil et échéance), **🛠️ Travaux** (problèmes signalés
+  à l'équipe d'ouvriers et pas encore réglés, avec leur avancement) et **♻️ Déchets** (déchets entreposés
+  en attente du prochain enlèvement). Elles n'affichent ni références de filtres, ni notes, ni historique,
+  ni n° de bordereau, ni prestataire, et n'ajoutent aucune requête Supabase (même cache que l'administrateur).
 - `code_consultation` est facultatif. S'il est absent, toute personne qui connaît le lien peut entrer en
   consultation d'un clic. S'il est présent, les visiteurs doivent saisir ce code.
 - Après 5 tentatives incorrectes, l'écran de connexion se verrouille jusqu'au rechargement de la page.

@@ -1064,3 +1064,59 @@ def changer_statut_intervention(intervention_id, statut, date_evt=None, referenc
 def supprimer_intervention(intervention_id):
     """Suppression douce (la ligne reste dans la base)."""
     modifier_intervention(intervention_id, actif=False)
+
+
+# ---------- VERSIONS TRÈS SIMPLIFIÉES POUR LE MODE CONSULTATION (lecture seule) ----------
+# Ces fonctions réutilisent les requêtes déjà en cache des pages administrateur (aucun trafic Supabase
+# supplémentaire) et ne renvoient qu'une liste blanche de champs : jamais de références de filtres,
+# de notes, de n° de bordereau, de prestataire, de n° de ticket ni d'historique. Elles ne modifient rien.
+
+def filtres_lecture():
+    """[{appareil, type_appareil, niveau, echeance}] (niveau : ok / bientot / a_remplacer / inconnu),
+    ou None si les tables n'existent pas encore."""
+    try:
+        brutes = _filtres_bruts()
+    except TablesFiltresManquantes:
+        return None
+    correspondance = {"OK": "ok", "Bientôt": "bientot", "En retard": "a_remplacer", "Saturé": "a_remplacer",
+                      "À renseigner": "inconnu"}
+    res = []
+    for f in sorted(brutes, key=lambda f: (f.get("ordre") or 999, f["id"])):
+        echeance, statut, _ = calculer_statut_filtre(f)
+        res.append({"appareil": f["appareil"], "type_appareil": f.get("type_appareil") or "",
+                    "niveau": correspondance.get(statut, "inconnu"), "echeance": echeance})
+    return res
+
+
+def interventions_lecture():
+    """Interventions encore ouvertes : [{titre, lieu, categorie, urgente, avancement, date_signalement}]
+    (avancement : signale / demande / en_cours), ou None si la table n'existe pas encore."""
+    try:
+        brutes = _interventions_brutes()
+    except TableInterventionsManquante:
+        return None
+    avancement = {"À demander": "signale", "Demandée": "demande", "En cours": "en_cours"}
+    ouvertes = [r for r in brutes if r["statut"] in avancement]
+    ouvertes.sort(key=lambda r: (r.get("priorite") != PRIORITES_INTERVENTION[0], str(r.get("date_signalement") or "")))
+    return [{"titre": r["titre"], "lieu": r.get("lieu") or "", "categorie": r.get("categorie") or "",
+             "urgente": r.get("priorite") == PRIORITES_INTERVENTION[0], "avancement": avancement[r["statut"]],
+             "date_signalement": _en_date(r.get("date_signalement"))} for r in ouvertes]
+
+
+def dechets_lecture():
+    """Enlèvements ouverts : [{intitule, date_prevue, lignes: [{designation, etat_physique, contenant,
+    quantite, unite}]}], ou None si les tables n'existent pas encore."""
+    try:
+        enlevements, lignes = _enlevements_bruts(), _lignes_dechets_brutes()
+    except TablesDechetsManquantes:
+        return None
+    res = []
+    for e in enlevements:
+        if e["statut"] != "Ouvert":
+            continue
+        siennes = [l for l in lignes if str(l["enlevement_id"]) == str(e["id"])]
+        res.append({"intitule": e["intitule"], "date_prevue": _en_date(e.get("date_prevue")),
+                    "lignes": [{"designation": l.get("designation") or "", "etat_physique": l.get("etat_physique") or "",
+                                "contenant": l.get("contenant") or "", "quantite": l.get("quantite"),
+                                "unite": l.get("unite") or ""} for l in siennes]})
+    return res

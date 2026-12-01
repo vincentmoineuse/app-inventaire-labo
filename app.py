@@ -60,6 +60,12 @@ pages += [
     st.Page("pages/documents.py", title="Documents (FDS & notices)", icon="📄"),
     st.Page("pages/fiches_fds.py", title="Fiches FDS", icon="🗃️"),
 ]
+if role_actuel() != "admin":   # mode consultation : versions très simplifiées, en lecture seule
+    pages += [
+        st.Page("pages/filtres_lecture.py", title="Filtres", icon="🌀"),
+        st.Page("pages/interventions_lecture.py", title="Travaux", icon="🛠️"),
+        st.Page("pages/dechets_lecture.py", title="Déchets", icon="♻️"),
+    ]
 if role_actuel() == "admin":
     pages += [
         st.Page("pages/filtres.py", title="Filtres", icon="🌀"),
