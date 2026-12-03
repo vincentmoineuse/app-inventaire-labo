@@ -479,3 +479,28 @@ grant all on all tables in schema public to anon, authenticated, service_role;
 grant all on all sequences in schema public to anon, authenticated, service_role;
 notify pgrst, 'reload schema';
 ```
+
+## 8. Sauvegardes automatiques de la base (sur ton ordinateur)
+
+Sur l'offre gratuite de Supabase, il n'y a pas de sauvegarde téléchargeable de la base : le script
+`outils/sauvegarde.py` en fait une copie complète (toutes les tables, au format JSON, dans un fichier
+`labo_AAAA-MM-JJ_HHMM.zip`), la vérifie après écriture, et ne garde que les 30 plus récentes. Les copies
+restent sur ton ordinateur (par défaut dans `sauvegardes-labo` du dossier personnel), jamais sur GitHub.
+
+- **Lancer à la main** (dans le dossier de l'appli) : `python outils/sauvegarde.py`
+- **Identifiants** : lus dans `.streamlit/secrets.toml` du dossier de l'appli (`supabase_url` et
+  `supabase_key`, la clé *service_role*) ou dans les variables `SUPABASE_URL` et `SUPABASE_KEY`.
+- **Photos et documents** : `python outils/sauvegarde.py --fichiers` les copie aussi, de façon incrémentale
+  (seuls les nouveaux fichiers sont téléchargés). Cela compte dans le *cached egress* : à faire une fois
+  par semaine au plus.
+- **Automatiser** (Windows) : dans Git Bash ou PowerShell, avec le vrai chemin du dossier de l'appli :
+
+  ```
+  schtasks /Create /SC DAILY /ST 12:30 /TN "Sauvegarde labo" /TR "C:\chemin\vers\app-labo\outils\lancer_sauvegarde.bat"
+  ```
+
+  Le résultat de chaque exécution est noté dans `sauvegardes-labo\journal.txt`. Pour que la tâche
+  rattrape une exécution manquée (ordinateur éteint à 12 h 30), ouvre le *Planificateur de tâches*,
+  double-clique sur la tâche, onglet *Paramètres* : coche « Exécuter la tâche dès que possible après un
+  démarrage planifié manqué ».
+- **Dossier ailleurs** (clé USB, OneDrive…) : `python outils/sauvegarde.py --dossier "D:\Sauvegardes"`.
