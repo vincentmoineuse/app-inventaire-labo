@@ -199,6 +199,9 @@ st.divider()
 # ---------- Historique (chargé seulement à la demande) ----------
 st.subheader("📜 Historique des interventions")
 if st.toggle("Afficher l'historique (remplacements et tests de saturation)", key="voir_historique"):
+    if "histo_flash" in st.session_state:
+        genre, texte = st.session_state.pop("histo_flash")
+        (st.success if genre == "ok" else st.error)(texte)
     noms = {f["id"]: f["appareil"] for f in filtres}
     choix = st.selectbox("Appareil", [None] + filtres, key="histo_app",
                          format_func=lambda f: "Tous les appareils" if f is None else f["appareil"])
@@ -215,6 +218,34 @@ if st.toggle("Afficher l'historique (remplacements et tests de saturation)", key
         st.download_button("⬇️ Exporter l'historique (CSV, pour le dossier de maintenance)",
                            dfh.to_csv(index=False, sep=";").encode("utf-8-sig"),
                            f"historique_filtres_{date.today():%Y-%m-%d}.csv", "text/csv")
+
+        with st.expander("🗑️ Supprimer une entrée (mauvaise saisie)"):
+            def _libelle(e):
+                res = f" – {e['resultat']}" if e.get("resultat") else ""
+                note = f" – « {e['notes'][:30]} »" if e.get("notes") else ""
+                return (f"{_fr(e['date_evt'])} – {noms.get(e['filtre_id'], 'appareil retiré')} – "
+                        f"{e['type_evt']}{res}{note}")
+
+            def _supprimer_entree():
+                e = st.session_state.get("histo_suppr")
+                if not e:
+                    return
+                try:
+                    st.session_state["histo_flash"] = ("ok", db.supprimer_evenement_filtre(e["id"]))
+                except Exception as exc:
+                    st.session_state["histo_flash"] = ("err", f"Suppression impossible : {exc}")
+                st.session_state["histo_suppr"] = None
+                st.session_state["histo_suppr_ok"] = False
+
+            a_supprimer = st.selectbox("Entrée à supprimer", [None] + evts, key="histo_suppr",
+                                       format_func=lambda e: "— Choisir une entrée —" if e is None else _libelle(e))
+            if a_supprimer:
+                st.warning("La suppression est définitive. Si l'entrée est le dernier remplacement ou le dernier "
+                           "test de l'appareil, sa fiche revient à l'intervention précédente de l'historique "
+                           "(ou à « À renseigner » s'il n'y en a pas).")
+                confirme = st.checkbox("Je confirme la suppression de cette entrée", key="histo_suppr_ok")
+                st.button("🗑️ Supprimer cette entrée", type="primary", key="histo_suppr_btn",
+                          disabled=not confirme, on_click=_supprimer_entree)
     else:
         st.info("Aucune intervention enregistrée pour le moment.")
 

@@ -279,6 +279,10 @@ caissons. Elle n'est visible qu'en mode administrateur, et une alerte s'affiche 
   l'alerte de l'accueil ; le cache est vidé après chaque modification. L'historique n'est lu que si
   on demande à l'afficher. Aucune image ni aucun fichier.
 - Échéance (date de pose + périodicité) et statut sont calculés dans l'appli, sans requête supplémentaire.
+- Une entrée de l'historique saisie par erreur se supprime depuis « 🗑️ Supprimer une entrée » (sous le
+  tableau de l'historique, avec case de confirmation). Si l'entrée supprimée est le dernier remplacement ou
+  le dernier test de l'appareil, sa fiche revient à l'intervention précédente de l'historique ; une date de
+  pose corrigée à la main n'est jamais écrasée. Aucune modification SQL n'est nécessaire.
 
 Script à exécuter une fois dans **SQL Editor** (il crée les tables et y met les 7 appareils de départ ;
 le réexécuter n'ajoute pas de doublons) :

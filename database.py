@@ -764,6 +764,58 @@ def enregistrer_test_saturation(filtre_id, date_evt, resultat, notes=None):
 
 
 @_ecriture
+def supprimer_evenement_filtre(evenement_id):
+    """Supprime une entrée de l'historique (mauvaise saisie) et remet la fiche de l'appareil
+    d'aplomb si cette entrée en était la source.
+
+    - Remplacement supprimé dont la date est la date de pose actuelle : la pose revient à celle du
+      remplacement précédent encore présent dans l'historique (ou « À renseigner » s'il n'y en a pas).
+    - Test supprimé qui est le dernier test affiché : le « dernier test » revient au test précédent,
+      à condition qu'il soit postérieur à la pose du filtre en place.
+    Une pose corrigée à la main (onglet Modifier) n'est jamais écrasée : on ne touche à la fiche que
+    si sa date correspond exactement à l'entrée supprimée.
+    Renvoie une phrase décrivant ce qui a été fait."""
+    cl = _get_client()
+    lignes = cl.table("filtres_evenements").select("*").eq("id", evenement_id).execute().data
+    if not lignes:
+        return "Cette entrée n'existe plus (déjà supprimée ?)."
+    evt = lignes[0]
+    fid = evt["filtre_id"]
+    cl.table("filtres_evenements").delete().eq("id", evenement_id).execute()
+
+    fiche = cl.table("filtres").select("*").eq("id", fid).execute().data
+    restants = (cl.table("filtres_evenements").select("*").eq("filtre_id", fid)
+                .order("date_evt", desc=True).order("id", desc=True).execute().data)
+    message = "Entrée supprimée de l'historique."
+    if fiche:
+        fiche = fiche[0]
+        pose = _en_date(fiche.get("date_pose"))
+        maj = {}
+        if evt["type_evt"] == "Remplacement" and pose and pose == _en_date(evt["date_evt"]):
+            rempl = [e for e in restants if e["type_evt"] == "Remplacement"]
+            pose = _en_date(rempl[0]["date_evt"]) if rempl else None
+            maj["date_pose"] = str(pose) if pose else None
+            message += (f" La date de pose revient au {pose:%d/%m/%Y}." if pose
+                        else " La date de pose est effacée (appareil « À renseigner »).")
+        if evt["type_evt"] in ("Remplacement", "Test de saturation"):
+            test_actuel = (_en_date(fiche.get("dernier_test_date")), fiche.get("dernier_test_resultat"))
+            test_supprime = (_en_date(evt["date_evt"]), evt.get("resultat"))
+            if "date_pose" in maj or (evt["type_evt"] == "Test de saturation" and test_actuel == test_supprime):
+                tests = [e for e in restants if e["type_evt"] == "Test de saturation"
+                         and (pose is None or _en_date(e["date_evt"]) >= pose)]
+                if tests:
+                    maj["dernier_test_date"] = str(_en_date(tests[0]["date_evt"]))
+                    maj["dernier_test_resultat"] = tests[0].get("resultat")
+                else:
+                    maj["dernier_test_date"] = None
+                    maj["dernier_test_resultat"] = None
+        if maj:
+            cl.table("filtres").update(maj).eq("id", fid).execute()
+    _vider_cache_filtres()
+    return message
+
+
+@_ecriture
 def modifier_filtre(filtre_id, **champs):
     if champs:
         champs = {k: (str(v) if isinstance(v, date) else v) for k, v in champs.items()}
