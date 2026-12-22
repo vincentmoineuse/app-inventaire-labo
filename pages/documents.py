@@ -10,6 +10,9 @@ st.caption(
     "Retrouve ici tous les PDF déjà rattachés à un article (fiches de données de sécurité et notices)."
 )
 
+if st.session_state.get("doc_message"):
+    st.success(st.session_state.pop("doc_message"))
+
 tous_les_articles = db.obtenir_articles()
 
 tab_fds, tab_notices = st.tabs(["🧪 Fiches de Données de Sécurité (FDS)", "📘 Notices"])
@@ -47,7 +50,7 @@ with tab_fds:
                 with st.spinner("Envoi en cours..."):
                     url = db.upload_document(pdf_fds.getvalue(), f"{choix['nom']}.pdf", "fds")
                     db.modifier_article(choix["id"], fds_path=url)
-                st.success(f"FDS attachée à « {choix['nom']} ».")
+                st.session_state["doc_message"] = f"FDS attachée à « {choix['nom']} »."
                 st.rerun()
 
 # ---------- Onglet Notices ----------
@@ -81,5 +84,5 @@ with tab_notices:
                 with st.spinner("Envoi en cours..."):
                     url = db.upload_document(pdf_notice.getvalue(), f"{choix['nom']}.pdf", "notices")
                     db.modifier_article(choix["id"], notice_path=url)
-                st.success(f"Notice attachée à « {choix['nom']} ».")
+                st.session_state["doc_message"] = f"Notice attachée à « {choix['nom']} »."
                 st.rerun()

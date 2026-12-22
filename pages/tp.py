@@ -141,6 +141,8 @@ if ADMIN:
 
 # ---------- Liste ----------
 with tab_liste:
+    if st.session_state.get("tp_message"):
+        st.success(st.session_state.pop("tp_message"))
     f1, f2, f3, f4 = st.columns(4)
     theme_f = f1.selectbox("Thème", ["Tous"] + db.THEMES_TP, key="f_theme")
     niv = f2.selectbox("Niveau", ["Tous"] + db.NIVEAUX_TP, key="f_niv")
@@ -230,7 +232,8 @@ with tab_liste:
                     for article, nom, manque, unite in manquants:
                         db.ajouter_ligne_commande(cmd_id, nom, manque, unite,
                                                   article_id=article["id"] if article else None)
-                    st.success("Manquant ajouté à la commande (voir la rubrique **Commandes**).")
+                    st.session_state["tp_message"] = (f"🛒 {len(manquants)} ligne(s) de « {tp['titre']} » ajoutée(s) "
+                                                      "à la commande (voir la rubrique **Commandes**).")
                     st.rerun()
 
             if ADMIN:

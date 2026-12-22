@@ -109,9 +109,14 @@ with onglet_rempl:
             d = st.date_input("Date de pose", value=date.today(), max_value=date.today(), format="DD/MM/YYYY")
             notes = st.text_input("Notes (n° de lot, fournisseur, élimination du filtre usagé…)")
             if st.form_submit_button("🔁 Enregistrer le remplacement", type="primary"):
-                db.enregistrer_remplacement(f["id"], d, notes.strip())
-                st.session_state["filtres_message"] = ("success", f"Remplacement enregistré pour « {f['appareil']} » "
-                                                       f"(pose le {_fr(d)}).")
+                if db.enregistrer_remplacement(f["id"], d, notes.strip()):
+                    st.session_state["filtres_message"] = ("success", f"Remplacement enregistré pour « {f['appareil']} » "
+                                                           f"(pose le {_fr(d)}).")
+                else:
+                    st.session_state["filtres_message"] = (
+                        "warning", f"Remplacement du {_fr(d)} ajouté à l'historique de « {f['appareil']} ». La date de pose "
+                        f"actuelle ({_fr(f['date_pose'])}), plus récente, n'a pas changé. Si c'est elle qui est fausse, supprime "
+                        "l'entrée erronée dans l'historique ou corrige la date dans l'onglet ✏️ Modifier un appareil.")
                 st.rerun()
 
 with onglet_test:
@@ -125,8 +130,11 @@ with onglet_test:
             resultat = c2.radio("Résultat", db.RESULTATS_TEST, horizontal=True)
             notes = st.text_input("Notes (méthode, produit testé, valeur lue…)")
             if st.form_submit_button("🧪 Enregistrer le test", type="primary"):
-                db.enregistrer_test_saturation(f["id"], d, resultat, notes.strip())
-                if resultat == "Saturé":
+                if not db.enregistrer_test_saturation(f["id"], d, resultat, notes.strip()):
+                    st.session_state["filtres_message"] = (
+                        "warning", f"Test du {_fr(d)} ajouté à l'historique de « {f['appareil']} ». Il est antérieur au dernier "
+                        "test ou à la pose du filtre en place : l'état actuel n'a pas changé.")
+                elif resultat == "Saturé":
                     st.session_state["filtres_message"] = ("warning", f"Test « saturé » enregistré pour « {f['appareil']} » : "
                                                            "remplace le filtre sans attendre l'échéance.")
                 else:

@@ -147,7 +147,23 @@ def _groupes_p(codes, textes):
 
 
 def generer_pdf(f, chemin=None):
-    """Génère le PDF A4. Retourne les octets, et écrit dans `chemin` si fourni."""
+    """Génère le PDF A4. Retourne les octets, et écrit dans `chemin` si fourni.
+    Une fiche chargée est réduite progressivement (textes et pictogrammes) jusqu'à tenir au-dessus du
+    pied de page : les consignes ne doivent jamais recouvrir les numéros d'urgence."""
+    for k in (1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6):
+        data, tient = _dessiner(f, k)
+        if tient:
+            break
+    else:
+        print(f"ATTENTION : contenu trop long pour {f['nom']} (déborde sur le pied de page)", file=sys.stderr)
+    if chemin:
+        with open(chemin, "wb") as fh:
+            fh.write(data)
+    return data
+
+
+def _dessiner(f, k):
+    """Dessine la fiche à l'échelle k. Renvoie (octets du PDF, le contenu tient au-dessus du pied de page)."""
     buf = io.BytesIO()
     W, H = A4
     c = canvas.Canvas(buf, pagesize=A4)
@@ -160,7 +176,9 @@ def generer_pdf(f, chemin=None):
     c.setFillColor(RED)
     c.rect(0, H - bandeau, W, bandeau, fill=1, stroke=0)
     c.setFillColor(white)
-    c.setFont(FONTB, 24)
+    place = w - (pdfmetrics.stringWidth(f["mention"], FONTB, 22) + 6 * mm if f.get("mention") else 0)
+    taille_nom = min(24, 24 * place / max(pdfmetrics.stringWidth(f["nom"], FONTB, 24), 1))
+    c.setFont(FONTB, taille_nom)      # un nom long est réduit pour ne pas recouvrir DANGER / ATTENTION
     c.drawString(m, H - 14 * mm, f["nom"])
     c.setFont(FONT, 11)
     c.drawString(m, H - 21 * mm, f"{f['formule']}   |   CAS {f['cas']}")
@@ -171,35 +189,35 @@ def generer_pdf(f, chemin=None):
 
     # Pictogrammes officiels (UN GHS)
     y = H - bandeau - 4 * mm
-    taille = 30 * mm
+    taille = min(30 * mm * k, (w + 4 * mm) / max(len(f["pictos"]), 1) - 4 * mm)
     x = m
     for code in f["pictos"]:
         img = os.path.join(PICTOS_DIR, f"{code}.png")
         if os.path.exists(img):
             c.drawImage(ImageReader(img), x, y - taille, taille, taille, mask="auto")
             x += taille + 4 * mm
-    y -= taille + 4 * mm
+    y -= (taille if f["pictos"] else 0) + 4 * mm
 
     # EPI
     y = _section(c, m, y, w, "ÉQUIPEMENTS DE PROTECTION OBLIGATOIRES")
     y = _para(c, "  •  ".join(_esc(e) for e in f["epi"]), m + 2 * mm, y, w - 4 * mm,
-              size=11, bold=True)
-    y -= 3 * mm
+              size=11 * k, bold=True)
+    y -= 3 * mm * k
 
     # Mentions H
     y = _section(c, m, y, w, "DANGERS (mentions H)")
     for code in f["h"]:
         txt = f.get("h_textes", {}).get(code) or texte_h(code)
-        y = _para(c, f"<b>{code}</b>  {_esc(txt)}", m + 2 * mm, y, w - 4 * mm, size=9.5)
-        y -= 0.8 * mm
-    y -= 2.5 * mm
+        y = _para(c, f"<b>{code}</b>  {_esc(txt)}", m + 2 * mm, y, w - 4 * mm, size=9.5 * k)
+        y -= 0.8 * mm * k
+    y -= 2.5 * mm * k
 
     # Premiers secours
     y = _section(c, m, y, w, "PREMIERS SECOURS")
-    for k, v in f["secours"]:
-        y = _para(c, f"<b>{_esc(k)} :</b> {_esc(v)}", m + 2 * mm, y, w - 4 * mm, size=9.5)
-        y -= 0.8 * mm
-    y -= 2.5 * mm
+    for titre, v in f["secours"]:
+        y = _para(c, f"<b>{_esc(titre)} :</b> {_esc(v)}", m + 2 * mm, y, w - 4 * mm, size=9.5 * k)
+        y -= 0.8 * mm * k
+    y -= 2.5 * mm * k
 
     # Conseils de prudence (P)
     if f["p"]:
@@ -207,29 +225,27 @@ def generer_pdf(f, chemin=None):
         for nom, items in _groupes_p(f["p"], f.get("p_textes", {})):
             txt = " ".join(f"<b>{code}</b> {_esc(t)}" for code, t in items)
             y = _para(c, f"<b>{nom.upper()}</b> — {txt}", m + 2 * mm, y, w - 4 * mm,
-                      size=8.8, leading=10.6)
-            y -= 1.2 * mm
-        y -= 2 * mm
+                      size=8.8 * k, leading=10.6 * k)
+            y -= 1.2 * mm * k
+        y -= 2 * mm * k
 
     # Stockage / incompatibilités
     y = _section(c, m, y, w, "STOCKAGE ET INCOMPATIBILITÉS")
-    y = _para(c, f"<b>Stockage :</b> {_esc(f['stockage'])}", m + 2 * mm, y, w - 4 * mm, size=9.5)
-    y -= 0.8 * mm
+    y = _para(c, f"<b>Stockage :</b> {_esc(f['stockage'])}", m + 2 * mm, y, w - 4 * mm, size=9.5 * k)
+    y -= 0.8 * mm * k
     y = _para(c, f"<b>À ne pas mélanger avec :</b> {_esc(f['incompat'])}", m + 2 * mm, y,
-              w - 4 * mm, size=9.5)
-    y -= 3.5 * mm
+              w - 4 * mm, size=9.5 * k)
+    y -= 3.5 * mm * k
 
     # Déversement / déchets
     y = _section(c, m, y, w, "DÉVERSEMENT ET DÉCHETS")
     y = _para(c, f"<b>Déversement :</b> {_esc(f['deversement'])}", m + 2 * mm, y,
-              w - 4 * mm, size=9.5)
-    y -= 0.8 * mm
-    y = _para(c, f"<b>Déchets :</b> {_esc(f['dechets'])}", m + 2 * mm, y, w - 4 * mm, size=9.5)
+              w - 4 * mm, size=9.5 * k)
+    y -= 0.8 * mm * k
+    y = _para(c, f"<b>Déchets :</b> {_esc(f['dechets'])}", m + 2 * mm, y, w - 4 * mm, size=9.5 * k)
 
     pied_haut = 38 * mm
-    if y < pied_haut:
-        print(f"ATTENTION : contenu trop long pour {f['nom']} (déborde sur le pied de page)",
-              file=sys.stderr)
+    tient = y >= pied_haut
 
     # Pied de page : urgences + QR
     fy = 10 * mm
@@ -260,11 +276,7 @@ def generer_pdf(f, chemin=None):
 
     c.showPage()
     c.save()
-    data = buf.getvalue()
-    if chemin:
-        with open(chemin, "wb") as fh:
-            fh.write(data)
-    return data
+    return buf.getvalue(), tient
 
 
 if __name__ == "__main__":

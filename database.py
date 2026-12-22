@@ -5,10 +5,14 @@ Nécessite supabase_url et supabase_key dans st.secrets (voir SETUP.md).
 """
 import functools
 import io
+import time
 import unicodedata
 from datetime import datetime, date
+from zoneinfo import ZoneInfo
 
+import httpx
 import streamlit as st
+from postgrest.exceptions import APIError
 from supabase import create_client
 
 CATEGORIES = [
@@ -55,8 +59,89 @@ def formater_quantite(valeur):
         return str(valeur)
     texte = f"{v:.3f}".rstrip("0").rstrip(".")
     return texte.replace(".", ",")
+
+
 PHOTOS_BUCKET = "photos"
 DOCUMENTS_BUCKET = "documents"
+FUSEAU = ZoneInfo("Europe/Paris")      # le serveur Streamlit Cloud est à l'heure UTC
+
+
+def maintenant_iso():
+    """Heure actuelle avec son décalage horaire, sans ambiguïté pour Postgres."""
+    return datetime.now(FUSEAU).isoformat()
+
+
+def date_heure_fr(valeur):
+    """« 2026-12-01T12:00:00+00:00 » -> « 01/12/2026 13:00 » (heure de Paris)."""
+    try:
+        d = datetime.fromisoformat(str(valeur).replace("Z", "+00:00"))
+    except ValueError:
+        return str(valeur or "—")
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=ZoneInfo("UTC"))
+    return d.astimezone(FUSEAU).strftime("%d/%m/%Y %H:%M")
+
+
+def date_fr(valeur):
+    d = _en_date(valeur)
+    return d.strftime("%d/%m/%Y") if d else "—"
+
+
+# ---------- COUPURES PASSAGÈRES DE SUPABASE ----------
+# Supabase renvoie parfois, pendant quelques secondes, une erreur 5xx (ex. 526 du 07/12/2026). Une
+# LECTURE est alors retentée ; une ÉCRITURE jamais (elle pourrait être enregistrée deux fois).
+
+class BaseInjoignable(Exception):
+    """Supabase ne répond pas (coupure passagère) : message court, sans la page HTML d'erreur."""
+
+
+_CODES_PASSAGERS = {"500", "502", "503", "504", "520", "521", "522", "523", "524", "525", "526", "530"}
+_CODES_TABLE_ABSENTE = {"42P01", "PGRST205"}
+_ESSAIS_LECTURE = 3
+_PAUSE_REPRISE = 1.0
+
+
+def _est_passagere(e):
+    return isinstance(e, httpx.TransportError) or (isinstance(e, APIError) and str(e.code) in _CODES_PASSAGERS)
+
+
+def _table_absente(e):
+    return isinstance(e, APIError) and str(e.code) in _CODES_TABLE_ABSENTE
+
+
+def _injoignable(e):
+    return BaseInjoignable(f"Supabase ne répond pas (code {getattr(e, 'code', None) or type(e).__name__}).")
+
+
+def lire(requete):
+    """Exécute une lecture (fonction sans argument) en retentant les coupures passagères."""
+    for essai in range(1, _ESSAIS_LECTURE + 1):
+        try:
+            return requete().data
+        except Exception as e:
+            if not _est_passagere(e):
+                raise
+            if essai == _ESSAIS_LECTURE:
+                raise _injoignable(e) from None
+            time.sleep(_PAUSE_REPRISE * essai)
+
+
+def _lire_table(nom, colonnes="*", egal=None, tri=(("id", False),)):
+    """Toutes les lignes d'une table, par pages : Supabase n'en renvoie jamais plus de 1000 à la fois,
+    sans prévenir. Une seule requête tant que la table compte moins de 1000 lignes."""
+    lignes, page = [], 1000
+    while True:
+        def requete(debut=len(lignes)):
+            q = _get_client().table(nom).select(colonnes)
+            for cle, valeur in (egal or {}).items():
+                q = q.eq(cle, valeur)
+            for cle, desc in tri:
+                q = q.order(cle, desc=desc)
+            return q.range(debut, debut + page - 1).execute()
+        lot = lire(requete)
+        lignes += lot
+        if len(lot) < page:
+            return lignes
 
 
 def _ecriture(fonction):
@@ -65,7 +150,12 @@ def _ecriture(fonction):
     def enveloppe(*args, **kwargs):
         if st.session_state.get("role") != "admin":
             raise PermissionError("Action réservée à l'administrateur.")
-        return fonction(*args, **kwargs)
+        try:
+            return fonction(*args, **kwargs)
+        except Exception as e:
+            if _est_passagere(e):
+                raise _injoignable(e) from None
+            raise
     return enveloppe
 
 
@@ -88,12 +178,15 @@ def _get_client():
     return create_client(url, key)
 
 
+@st.cache_data(ttl=600, show_spinner=False)
 def init_db():
-    """Vérifie que la connexion fonctionne et que les tables existent.
-    Les tables elles-mêmes sont créées via le script SQL fourni dans SETUP.md."""
+    """Vérifie que la connexion fonctionne et que les tables existent (une fois toutes les 10 minutes,
+    et non à chaque clic). Les tables sont créées via le script SQL fourni dans SETUP.md."""
     sb = _get_client()
     try:
-        sb.table("articles").select("id").limit(1).execute()
+        lire(lambda: sb.table("articles").select("id").limit(1).execute())
+    except BaseInjoignable:
+        raise
     except Exception as e:
         raise ConfigurationManquante(
             "Impossible d'accéder à la table 'articles' dans Supabase. Vérifie que tu as bien "
@@ -103,6 +196,11 @@ def init_db():
 
 def _clear_cache():
     st.cache_data.clear()
+
+
+def vider_cache():
+    """Bouton « Actualiser » : relit tout (utile après une modification faite directement dans Supabase)."""
+    _clear_cache()
 
 
 # ---------- PHOTOS (Supabase Storage) ----------
@@ -162,6 +260,10 @@ def upload_document(file_bytes, filename, sous_dossier, mimetype="application/pd
 
 
 # ---------- ARTICLES ----------
+# Le cache est vidé à chaque modification faite dans l'appli : 5 minutes suffisent donc largement
+# (au lieu de relire tout l'inventaire, environ 200 Ko, toutes les 15 secondes).
+_TTL_COURANT = 300
+
 
 @_ecriture
 def ajouter_article(nom, categorie, quantite, unite, salle, armoire, photo_path=None,
@@ -169,12 +271,12 @@ def ajouter_article(nom, categorie, quantite, unite, salle, armoire, photo_path=
                      fds_path=None, notice_path=None):
     sb = _get_client()
     row = {
-        "nom": nom, "categorie": categorie, "quantite": quantite, "unite": unite,
-        "salle": salle, "armoire": armoire, "photo_path": photo_path,
+        "nom": _propre(nom), "categorie": categorie, "quantite": quantite, "unite": _propre(unite),
+        "salle": _propre(salle), "armoire": _propre(armoire), "photo_path": photo_path,
         "numero_cas": numero_cas, "pictogrammes": pictogrammes,
         "date_peremption": date_peremption, "notes": notes,
         "fds_path": fds_path, "notice_path": notice_path,
-        "date_ajout": datetime.now().isoformat(), "actif": True,
+        "date_ajout": maintenant_iso(), "actif": True,
     }
     res = sb.table("articles").insert(row).execute()
     _clear_cache()
@@ -185,6 +287,7 @@ def ajouter_article(nom, categorie, quantite, unite, salle, armoire, photo_path=
 def modifier_article(article_id, **kwargs):
     if not kwargs:
         return
+    kwargs = {k: (_propre(v) if k in ("nom", "unite", "salle", "armoire") else v) for k, v in kwargs.items()}
     sb = _get_client()
     sb.table("articles").update(kwargs).eq("id", article_id).execute()
     _clear_cache()
@@ -194,15 +297,38 @@ def supprimer_article(article_id):
     modifier_article(article_id, actif=False)
 
 
-@st.cache_data(ttl=15, show_spinner=False)
+@_ecriture
+def modifier_articles_en_serie(changements):
+    """{id: {champ: valeur}} -> nombre d'articles modifiés. Le cache n'est vidé qu'une fois, à la fin
+    (même en cas d'erreur en cours de route, pour réafficher ce qui est réellement enregistré)."""
+    n = 0
+    try:
+        for article_id, champs in changements.items():
+            if champs:
+                champs = {k: (_propre(v) if isinstance(v, str) else v) for k, v in champs.items()}
+                _get_client().table("articles").update(champs).eq("id", article_id).execute()
+                n += 1
+    finally:
+        _clear_cache()
+    return n
+
+
+def _propre(texte):
+    """Sans espaces au début, à la fin ou en double (« Laboratoire  » et « Laboratoire » = même salle)."""
+    return " ".join(texte.split()) if isinstance(texte, str) else texte
+
+
+@st.cache_data(ttl=_TTL_COURANT, show_spinner=False)
 def _tous_les_articles():
-    sb = _get_client()
-    res = sb.table("articles").select("*").execute()
-    return res.data
+    articles = _lire_table("articles")
+    for a in articles:
+        a["salle"], a["armoire"] = _propre(a.get("salle")), _propre(a.get("armoire"))
+    return articles
 
 
 def obtenir_articles(categorie=None, salle=None, recherche=None, inclure_inactifs=False):
     articles = _tous_les_articles()
+    mots = _sans_accents(recherche).split()
     result = []
     for a in articles:
         if not inclure_inactifs and not a.get("actif", True):
@@ -211,10 +337,12 @@ def obtenir_articles(categorie=None, salle=None, recherche=None, inclure_inactif
             continue
         if salle and salle != "Toutes" and a.get("salle") != salle:
             continue
-        if recherche and recherche.lower() not in str(a.get("nom", "")).lower():
-            continue
+        if mots:
+            texte = _sans_accents(" ".join(str(a.get(k) or "") for k in ("nom", "numero_cas", "armoire", "notes")))
+            if not all(m in texte for m in mots):
+                continue
         result.append(a)
-    result.sort(key=lambda a: (a.get("categorie", ""), a.get("nom", "")))
+    result.sort(key=lambda a: (a.get("categorie", ""), _sans_accents(a.get("nom"))))
     return result
 
 
@@ -260,17 +388,15 @@ def statistiques():
 
 # ---------- SESSIONS D'INVENTAIRE ----------
 
-@st.cache_data(ttl=10, show_spinner=False)
+@st.cache_data(ttl=_TTL_COURANT, show_spinner=False)
 def _toutes_les_sessions():
-    sb = _get_client()
-    res = sb.table("sessions_inventaire").select("*").execute()
-    return res.data
+    return _lire_table("sessions_inventaire")
 
 
 @_ecriture
 def creer_session(notes=None):
     sb = _get_client()
-    row = {"date_debut": datetime.now().isoformat(), "notes": notes}
+    row = {"date_debut": maintenant_iso(), "notes": notes}
     res = sb.table("sessions_inventaire").insert(row).execute()
     _clear_cache()
     return res.data[0]["id"] if res.data else None
@@ -280,7 +406,7 @@ def creer_session(notes=None):
 def cloturer_session(session_id):
     sb = _get_client()
     sb.table("sessions_inventaire").update(
-        {"date_fin": datetime.now().isoformat()}
+        {"date_fin": maintenant_iso()}
     ).eq("id", session_id).execute()
     _clear_cache()
 
@@ -305,19 +431,17 @@ def pointer_article(session_id, article_id, quantite_avant, quantite_apres):
     row = {
         "session_id": session_id, "article_id": article_id,
         "quantite_avant": quantite_avant, "quantite_apres": quantite_apres,
-        "date_pointage": datetime.now().isoformat(),
+        "date_pointage": maintenant_iso(),
     }
     sb.table("pointages").insert(row).execute()
     _clear_cache()
     modifier_article(article_id, quantite=quantite_apres,
-                      date_dernier_inventaire=datetime.now().isoformat())
+                      date_dernier_inventaire=maintenant_iso())
 
 
-@st.cache_data(ttl=10, show_spinner=False)
+@st.cache_data(ttl=_TTL_COURANT, show_spinner=False)
 def _tous_les_pointages():
-    sb = _get_client()
-    res = sb.table("pointages").select("*").execute()
-    return res.data
+    return _lire_table("pointages")
 
 
 def articles_pointes_session(session_id):
@@ -355,18 +479,18 @@ _COLONNES_TPS = ("id,titre,discipline,theme,niveau,notes,date_ajout,actif,versio
 
 @st.cache_data(ttl=600, show_spinner=False)
 def _tous_les_tps():
-    return _get_client().table("tps").select(_COLONNES_TPS).execute().data
+    return _lire_table("tps", _COLONNES_TPS)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
 def _tout_le_materiel_tp():
-    return _get_client().table("tp_materiel").select("*").execute().data
+    return _lire_table("tp_materiel")
 
 
 @st.cache_data(ttl=600, show_spinner=False)
 def obtenir_fiche_tp(tp_id):
     """Contenu jsonb « fiche » d'un seul TP (environ 3 Ko), lu uniquement quand on en a besoin."""
-    res = _get_client().table("tps").select("fiche").eq("id", tp_id).execute().data
+    res = lire(lambda: _get_client().table("tps").select("fiche").eq("id", tp_id).execute())
     return (res[0].get("fiche") if res else None) or {}
 
 
@@ -481,9 +605,11 @@ def importer_fiche_tp(champs, fiche_json, lignes, remplacer_id=None):
     Renvoie l'id du TP."""
     sb = _get_client()
     row = {**champs, "fiche": fiche_json, "date_maj": date.today().isoformat(), "actif": True}
+    anciennes = []
     if remplacer_id:
+        anciennes = [l["id"] for l in
+                     sb.table("tp_materiel").select("id").eq("tp_id", remplacer_id).execute().data]
         sb.table("tps").update(row).eq("id", remplacer_id).execute()
-        sb.table("tp_materiel").delete().eq("tp_id", remplacer_id).execute()
         tp_id = remplacer_id
     else:
         res = sb.table("tps").insert(row).execute()
@@ -494,6 +620,8 @@ def importer_fiche_tp(champs, fiche_json, lignes, remplacer_id=None):
              "quantite": l["quantite"], "unite": l["unite"],
              "caracteristiques": l["caracteristiques"], "emplacement": l["emplacement"]}
             for l in lignes]).execute()
+    if anciennes:   # l'ancien matériel n'est retiré qu'une fois le nouveau enregistré
+        sb.table("tp_materiel").delete().in_("id", anciennes).execute()
     _clear_cache()
     return tp_id
 
@@ -528,14 +656,14 @@ def disponibilite_ligne(ligne, postes=1):
 STATUTS_COMMANDE = ["À commander", "Commandée", "Reçue", "Annulée"]
 
 
-@st.cache_data(ttl=15, show_spinner=False)
+@st.cache_data(ttl=_TTL_COURANT, show_spinner=False)
 def _toutes_les_commandes():
-    return _get_client().table("commandes").select("*").execute().data
+    return _lire_table("commandes")
 
 
-@st.cache_data(ttl=15, show_spinner=False)
+@st.cache_data(ttl=_TTL_COURANT, show_spinner=False)
 def _toutes_les_lignes_commande():
-    return _get_client().table("commande_lignes").select("*").execute().data
+    return _lire_table("commande_lignes")
 
 
 def obtenir_commandes(statuts=None):
@@ -666,18 +794,21 @@ def _vider_cache_filtres():
 @st.cache_data(ttl=_TTL_FILTRES, show_spinner=False)
 def _filtres_bruts():
     try:
-        return _get_client().table("filtres").select("*").eq("actif", True).execute().data
-    except Exception as e:
-        raise TablesFiltresManquantes(str(e))
+        return _lire_table("filtres", egal={"actif": True})
+    except APIError as e:
+        if _table_absente(e):
+            raise TablesFiltresManquantes(str(e))
+        raise
 
 
 @st.cache_data(ttl=_TTL_FILTRES, show_spinner=False)
 def _evenements_filtres_bruts():
     try:
-        return (_get_client().table("filtres_evenements").select("*")
-                .order("date_evt", desc=True).order("id", desc=True).execute().data)
-    except Exception as e:
-        raise TablesFiltresManquantes(str(e))
+        return _lire_table("filtres_evenements", tri=(("date_evt", True), ("id", True)))
+    except APIError as e:
+        if _table_absente(e):
+            raise TablesFiltresManquantes(str(e))
+        raise
 
 
 def calculer_statut_filtre(f, aujourdhui=None):
@@ -710,21 +841,12 @@ def obtenir_filtres():
     return res
 
 
-def filtres_a_surveiller():
-    """Pour l'alerte de l'accueil : filtres « Saturé », « En retard » ou « Bientôt ».
-    Renvoie [] si les tables n'existent pas encore (l'accueil ne doit jamais planter)."""
-    try:
-        return [f for f in obtenir_filtres() if f["statut"] in STATUTS_ALERTE]
-    except Exception:
-        return []
-
-
 def filtres_pour_accueil():
     """Rappel de l'accueil : tous les filtres avec leur statut, ou None si les tables
     n'existent pas encore. Même requête en cache que la page Filtres (aucun trafic en plus)."""
     try:
         return obtenir_filtres()
-    except Exception:
+    except TablesFiltresManquantes:
         return None
 
 
@@ -736,6 +858,11 @@ def obtenir_evenements_filtres(filtre_id=None):
     return evts
 
 
+def _fiche_filtre(filtre_id):
+    """Fiche lue directement dans la base (et non en cache) avant de décider quoi mettre à jour."""
+    return (_get_client().table("filtres").select("*").eq("id", filtre_id).execute().data or [{}])[0]
+
+
 def _journaliser(filtre_id, type_evt, date_evt, resultat=None, notes=None):
     _get_client().table("filtres_evenements").insert({
         "filtre_id": filtre_id, "type_evt": type_evt, "date_evt": str(date_evt),
@@ -745,22 +872,36 @@ def _journaliser(filtre_id, type_evt, date_evt, resultat=None, notes=None):
 
 @_ecriture
 def enregistrer_remplacement(filtre_id, date_evt, notes=None):
-    """Nouveau filtre posé : met à jour la date de pose, efface le dernier test (il concernait
-    l'ancien filtre) et l'inscrit dans l'historique."""
-    _get_client().table("filtres").update({
-        "date_pose": str(date_evt), "dernier_test_date": None, "dernier_test_resultat": None,
-    }).eq("id", filtre_id).execute()
+    """Inscrit un remplacement dans l'historique et, s'il est au moins aussi récent que la pose actuelle,
+    met à jour la date de pose et efface le dernier test (il concernait l'ancien filtre).
+    Renvoie False si le remplacement, plus ancien, n'a été ajouté qu'à l'historique."""
+    fiche = _fiche_filtre(filtre_id)
+    pose, test = _en_date(fiche.get("date_pose")), _en_date(fiche.get("dernier_test_date"))
+    actuel = pose is None or _en_date(date_evt) >= pose
+    if actuel:
+        champs = {"date_pose": str(date_evt)}
+        if not (test and test > _en_date(date_evt)):     # un test fait APRÈS cette pose reste valable
+            champs.update(dernier_test_date=None, dernier_test_resultat=None)
+        _get_client().table("filtres").update(champs).eq("id", filtre_id).execute()
     _journaliser(filtre_id, "Remplacement", date_evt, notes=notes)
     _vider_cache_filtres()
+    return actuel
 
 
 @_ecriture
 def enregistrer_test_saturation(filtre_id, date_evt, resultat, notes=None):
-    _get_client().table("filtres").update({
-        "dernier_test_date": str(date_evt), "dernier_test_resultat": resultat,
-    }).eq("id", filtre_id).execute()
+    """Inscrit un test dans l'historique ; il devient le « dernier test » sauf s'il est antérieur au
+    dernier test connu ou à la pose du filtre en place (renvoie alors False)."""
+    fiche = _fiche_filtre(filtre_id)
+    reperes = [d for d in (_en_date(fiche.get("date_pose")), _en_date(fiche.get("dernier_test_date"))) if d]
+    actuel = all(_en_date(date_evt) >= d for d in reperes)
+    if actuel:
+        _get_client().table("filtres").update({
+            "dernier_test_date": str(date_evt), "dernier_test_resultat": resultat,
+        }).eq("id", filtre_id).execute()
     _journaliser(filtre_id, "Test de saturation", date_evt, resultat=resultat, notes=notes)
     _vider_cache_filtres()
+    return actuel
 
 
 @_ecriture
@@ -790,25 +931,26 @@ def supprimer_evenement_filtre(evenement_id):
     if fiche:
         fiche = fiche[0]
         pose = _en_date(fiche.get("date_pose"))
-        maj = {}
+        maj, id_pose = {}, 0
         if evt["type_evt"] == "Remplacement" and pose and pose == _en_date(evt["date_evt"]):
             rempl = [e for e in restants if e["type_evt"] == "Remplacement"]
             pose = _en_date(rempl[0]["date_evt"]) if rempl else None
+            id_pose = rempl[0]["id"] if rempl else 0
             maj["date_pose"] = str(pose) if pose else None
             message += (f" La date de pose revient au {pose:%d/%m/%Y}." if pose
                         else " La date de pose est effacée (appareil « À renseigner »).")
-        if evt["type_evt"] in ("Remplacement", "Test de saturation"):
-            test_actuel = (_en_date(fiche.get("dernier_test_date")), fiche.get("dernier_test_resultat"))
-            test_supprime = (_en_date(evt["date_evt"]), evt.get("resultat"))
-            if "date_pose" in maj or (evt["type_evt"] == "Test de saturation" and test_actuel == test_supprime):
-                tests = [e for e in restants if e["type_evt"] == "Test de saturation"
-                         and (pose is None or _en_date(e["date_evt"]) >= pose)]
-                if tests:
-                    maj["dernier_test_date"] = str(_en_date(tests[0]["date_evt"]))
-                    maj["dernier_test_resultat"] = tests[0].get("resultat")
-                else:
-                    maj["dernier_test_date"] = None
-                    maj["dernier_test_resultat"] = None
+        test_actuel = (_en_date(fiche.get("dernier_test_date")), fiche.get("dernier_test_resultat"))
+        test_supprime = (_en_date(evt["date_evt"]), evt.get("resultat"))
+        if "date_pose" in maj or (evt["type_evt"] == "Test de saturation" and test_actuel == test_supprime):
+            tests = [e for e in restants if e["type_evt"] == "Test de saturation"
+                     and (pose is None or _en_date(e["date_evt"]) > pose
+                          or (_en_date(e["date_evt"]) == pose and e["id"] > id_pose))]
+            if tests:
+                maj["dernier_test_date"] = str(_en_date(tests[0]["date_evt"]))
+                maj["dernier_test_resultat"] = tests[0].get("resultat")
+            else:
+                maj["dernier_test_date"] = None
+                maj["dernier_test_resultat"] = None
         if maj:
             cl.table("filtres").update(maj).eq("id", fid).execute()
     _vider_cache_filtres()
@@ -885,19 +1027,22 @@ def _vider_cache_dechets():
 @st.cache_data(ttl=_TTL_DECHETS, show_spinner=False)
 def _enlevements_bruts():
     try:
-        return (_get_client().table("dechets_enlevements").select("*").eq("actif", True)
-                .order("date_ouverture", desc=True).order("id", desc=True).execute().data)
-    except Exception as e:
-        raise TablesDechetsManquantes(str(e))
+        return _lire_table("dechets_enlevements", egal={"actif": True},
+                           tri=(("date_ouverture", True), ("id", True)))
+    except APIError as e:
+        if _table_absente(e):
+            raise TablesDechetsManquantes(str(e))
+        raise
 
 
 @st.cache_data(ttl=_TTL_DECHETS, show_spinner=False)
 def _lignes_dechets_brutes():
     try:
-        return (_get_client().table("dechets_lignes").select("*")
-                .order("date_ajout").order("id").execute().data)
-    except Exception as e:
-        raise TablesDechetsManquantes(str(e))
+        return _lire_table("dechets_lignes", tri=(("date_ajout", False), ("id", False)))
+    except APIError as e:
+        if _table_absente(e):
+            raise TablesDechetsManquantes(str(e))
+        raise
 
 
 def obtenir_enlevements():
@@ -954,7 +1099,7 @@ def enlevements_pour_accueil():
     (l'accueil ne doit jamais planter). Même cache que la page : aucun trafic en plus."""
     try:
         return [e for e in obtenir_enlevements() if e["statut"] == "Ouvert"]
-    except Exception:
+    except TablesDechetsManquantes:
         return None
 
 
@@ -1044,10 +1189,11 @@ def _vider_cache_interventions():
 @st.cache_data(ttl=_TTL_INTERVENTIONS, show_spinner=False)
 def _interventions_brutes():
     try:
-        return (_get_client().table("interventions").select("*").eq("actif", True)
-                .order("id", desc=True).execute().data)
-    except Exception as e:
-        raise TableInterventionsManquante(str(e))
+        return _lire_table("interventions", egal={"actif": True}, tri=(("id", True),))
+    except APIError as e:
+        if _table_absente(e):
+            raise TableInterventionsManquante(str(e))
+        raise
 
 
 def obtenir_interventions(aujourdhui=None):

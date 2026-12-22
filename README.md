@@ -11,6 +11,8 @@ modifiable depuis n'importe quel appareil (ordinateur, smartphone, tablette).
 - **Ajouter un article** : ajout libre à tout moment, avec photo (webcam ou fichier),
   nom, quantité, salle, armoire. Champs sécurité spécifiques pour les produits chimiques
   (n° CAS, pictogrammes SGH, date de péremption).
+- **Saisie rapide** (administrateur) : compléter ou corriger beaucoup d'articles à la fois dans un
+  tableau (quantité, unité, salle, armoire, péremption).
 - **Session d'inventaire** : mode "pointage" pour parcourir le matériel existant salle
   par salle / catégorie par catégorie et mettre à jour les quantités constatées.
 - **Filtres** (administrateur) : suivi des filtres des hottes à filtration, armoires filtrantes

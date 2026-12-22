@@ -11,12 +11,22 @@ st.title("💾 Données & export")
 
 st.markdown("""
 Les données de l'inventaire sont stockées **en direct dans Supabase** (base Postgres + stockage
-des photos) : il n'y a donc rien à sauvegarder manuellement, elles restent disponibles même si
-l'application redémarre. Tu peux aussi consulter ou modifier les tables directement depuis le
-tableau de bord Supabase si besoin.
+des photos) : elles restent disponibles même si l'application redémarre.
+
+**Sauvegarde :** l'offre gratuite de Supabase ne fournit **aucune sauvegarde téléchargeable**. La copie de
+sécurité est faite sur ton ordinateur par `outils/sauvegarde.py` (SETUP.md, section 8). Vérifie de temps en
+temps qu'un fichier récent se trouve dans le dossier `sauvegardes-labo`.
 """)
 
-supabase_url = st.secrets.get("supabase_url", "")
+if st.button("🔄 Actualiser les données", help="À utiliser après une modification faite directement dans Supabase "
+             "(sinon elle apparaît d'elle-même en 5 minutes, ou 6 heures pour les filtres, déchets et interventions)."):
+    db.vider_cache()
+    st.toast("Données relues depuis Supabase.")
+
+try:
+    supabase_url = st.secrets.get("supabase_url", "")
+except Exception:          # aucun fichier de secrets
+    supabase_url = ""
 project_ref = None
 if supabase_url:
     # https://<project_ref>.supabase.co -> extraire project_ref
@@ -41,7 +51,7 @@ st.caption("Utile pour une analyse dans un tableur, une impression, ou une sauve
 articles = db.obtenir_articles()
 if articles:
     df = pd.DataFrame(articles)
-    csv = df.to_csv(index=False).encode("utf-8-sig")
+    csv = df.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig")
     st.download_button(
         "📥 Télécharger l'inventaire complet (.csv)",
         data=csv,
@@ -65,8 +75,5 @@ if sessions:
     st.markdown("**Historique des sessions d'inventaire**")
     for s in sessions:
         statut = "🟢 en cours" if not s.get("date_fin") else "✅ clôturée"
-        try:
-            debut = datetime.fromisoformat(s["date_debut"]).strftime("%d/%m/%Y %H:%M")
-        except (ValueError, TypeError):
-            debut = s["date_debut"]
+        debut = db.date_heure_fr(s["date_debut"])
         st.write(f"- Session #{s['id']} — {debut} — {statut}" + (f" — *{s['notes']}*" if s.get("notes") else ""))

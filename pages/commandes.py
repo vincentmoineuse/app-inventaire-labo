@@ -132,7 +132,12 @@ with tab_liste:
                         maj["date_commande"] = date.today().isoformat()
                     db.modifier_commande(c["id"], **maj)
                     st.rerun()
-                if c["statut"] != "Reçue" and lignes:
+                # Proposé aussi pour une commande passée à « Reçue » par la liste des statuts : sinon ses
+                # articles liés n'entreraient jamais au stock.
+                a_recevoir = [l for l in lignes if not l.get("recu")]
+                if c["statut"] == "Reçue" and a_recevoir:
+                    st.caption("⚠️ Commande « Reçue », mais des lignes n'ont pas encore été ajoutées au stock.")
+                if a_recevoir and c["statut"] != "Annulée":
                     if b2.button("📦 Réceptionner et ajouter au stock", key=f"recep_{c['id']}", width="stretch"):
                         non_ajoutees = db.receptionner_commande(c["id"])
                         st.session_state["recep_resultat"] = (c["titre"], non_ajoutees)

@@ -1,7 +1,6 @@
 import streamlit as st
 import database as db
 from pictos import afficher_pictogrammes
-from datetime import datetime
 from common import verifier_config, exiger_admin
 
 verifier_config()
@@ -22,15 +21,16 @@ if session is None:
     st.stop()
 
 # --- Session en cours ---
-debut = datetime.fromisoformat(session["date_debut"]).strftime("%d/%m/%Y %H:%M")
+debut = db.date_heure_fr(session["date_debut"])
 st.success(f"📝 Session en cours depuis le {debut}" + (f" — *{session['notes']}*" if session["notes"] else ""))
 
 col_a, col_b = st.columns([3, 1])
 with col_b:
-    if st.button("🏁 Clôturer la session", width="stretch"):
-        db.cloturer_session(session["id"])
-        st.success("Session clôturée. Bravo pour l'inventaire !")
-        st.rerun()
+    with st.popover("🏁 Clôturer la session", width="stretch"):
+        st.write("Une session clôturée ne peut pas être rouverte.")
+        if st.button("Confirmer la clôture", type="primary"):
+            db.cloturer_session(session["id"])
+            st.rerun()
 
 # Filtres pour cibler la zone à pointer
 f1, f2 = st.columns(2)
@@ -75,7 +75,8 @@ else:
                 if a.get("pictogrammes"):
                     afficher_pictogrammes(a["pictogrammes"], taille=36)
             with cols[2]:
-                if a["categorie"] == db.CATEGORIE_CHIMIE:
+                decimales = a["categorie"] == db.CATEGORIE_CHIMIE or float(a["quantite"] or 0) % 1 != 0
+                if decimales:
                     nouvelle_qte = st.number_input(
                         f"Quantité constatée ({a['unite'] or 'unité(s)'})", min_value=0.0,
                         value=float(a["quantite"] or 0), step=0.1, format="%g", key=f"qte_{a['id']}"
@@ -93,7 +94,7 @@ else:
                 st.write("")
                 if st.button("✔️ Valider ce pointage", key=f"valider_{a['id']}", width="stretch"):
                     db.pointer_article(session["id"], a["id"], a["quantite"],
-                                      float(nouvelle_qte) if a["categorie"] == db.CATEGORIE_CHIMIE else int(nouvelle_qte))
+                                      float(nouvelle_qte) if decimales else int(nouvelle_qte))
                     if nouvelle_armoire.strip() != (a["armoire"] or ""):
                         db.modifier_article(a["id"], armoire=nouvelle_armoire.strip())
                     st.rerun()

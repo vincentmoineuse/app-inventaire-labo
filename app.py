@@ -15,7 +15,8 @@ def _recharger_modules_modifies():
         demarrage = os.stat(f"/proc/{os.getpid()}").st_ctime
     except OSError:
         demarrage = None
-    for nom in ("database", "fiche_tp", "pictos", "fds_synth", "common", "dechets_pdf"):
+    for nom in ("database", "fiche_tp", "pictos", "fds_synth", "common", "dechets_pdf",
+                "clp_textes", "extraire_fds"):
         mod = sys.modules.get(nom)
         fichier = getattr(mod, "__file__", None)
         if not fichier:
@@ -34,6 +35,7 @@ def _recharger_modules_modifies():
 
 _recharger_modules_modifies()
 
+import database as db  # noqa: E402
 from common import role_actuel, afficher_connexion  # noqa: E402
 
 st.set_page_config(
@@ -52,6 +54,7 @@ pages = [
 if role_actuel() == "admin":
     pages += [
         st.Page("pages/ajouter_article.py", title="Ajouter un article", icon="➕"),
+        st.Page("pages/saisie_rapide.py", title="Saisie rapide", icon="⚡"),
         st.Page("pages/session_inventaire.py", title="Session Inventaire", icon="🔍"),
     ]
 pages += [
@@ -74,7 +77,7 @@ if role_actuel() == "admin":
         st.Page("pages/donnees_export.py", title="Données & Export", icon="💾"),
     ]
 
-pg = st.navigation(pages)
+pg = st.navigation(pages, expanded=True)     # toutes les pages visibles, sans « View more »
 
 with st.sidebar:
     st.markdown("**Laboratoire de Sciences Physiques et de SVT du lycée du Hainaut**")
@@ -86,4 +89,10 @@ with st.sidebar:
     st.divider()
     st.caption("Créé et développé par Vincent Moineuse, Technicien de Laboratoire")
 
-pg.run()
+try:
+    pg.run()
+except db.BaseInjoignable as e:
+    st.error("⏳ **La base de données est momentanément injoignable.** C'est en général une coupure de quelques "
+             "secondes du côté de Supabase : patiente un instant, puis réessaie.")
+    st.caption(f"{e} Si tu venais d'enregistrer quelque chose, vérifie après rechargement que c'est bien pris en compte.")
+    st.button("🔄 Réessayer", type="primary")

@@ -42,7 +42,7 @@ with c2:
                 jours = (datetime.strptime(a["date_peremption"], "%Y-%m-%d").date() - datetime.now().date()).days
                 urgence = "🔴" if jours < 0 else ("🟠" if jours <= 14 else "🟡")
                 statut = "**PÉRIMÉ**" if jours < 0 else f"{jours} j restants"
-                st.markdown(f"{urgence} **{a['nom']}** — {a['date_peremption']} ({statut})")
+                st.markdown(f"{urgence} **{a['nom']}** — {db.date_fr(a['date_peremption'])} ({statut})")
                 if a.get("pictogrammes"):
                     afficher_pictogrammes(a["pictogrammes"], taille=32)
         else:
@@ -126,7 +126,7 @@ session_ouverte = db.obtenir_session_ouverte()
 if session_ouverte and ADMIN:
     st.warning(
         f"📝 Une session d'inventaire est en cours depuis le "
-        f"{datetime.fromisoformat(session_ouverte['date_debut']).strftime('%d/%m/%Y %H:%M')}. "
+        f"{db.date_heure_fr(session_ouverte['date_debut'])}. "
         f"Rends-toi dans **🔍 Session Inventaire** pour la continuer."
     )
 
@@ -137,6 +137,7 @@ menu = [
 if ADMIN:
     menu += [
         "- **➕ Ajouter un article** — ajouter un nouvel article (avec photo)",
+        "- **⚡ Saisie rapide** — compléter ou corriger beaucoup d'articles à la fois dans un tableau",
         "- **🔍 Session Inventaire** — faire le point sur le matériel existant, salle par salle",
     ]
 menu += [

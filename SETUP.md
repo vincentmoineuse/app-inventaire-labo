@@ -497,14 +497,23 @@ restent sur ton ordinateur (par défaut dans `sauvegardes-labo` du dossier perso
 - **Photos et documents** : `python outils/sauvegarde.py --fichiers` les copie aussi, de façon incrémentale
   (seuls les nouveaux fichiers sont téléchargés). Cela compte dans le *cached egress* : à faire une fois
   par semaine au plus.
-- **Automatiser** (Windows) : dans Git Bash ou PowerShell, avec le vrai chemin du dossier de l'appli :
-
-  ```
-  schtasks /Create /SC DAILY /ST 12:30 /TN "Sauvegarde labo" /TR "C:\chemin\vers\app-labo\outils\lancer_sauvegarde.bat"
-  ```
-
-  Le résultat de chaque exécution est noté dans `sauvegardes-labo\journal.txt`. Pour que la tâche
-  rattrape une exécution manquée (ordinateur éteint à 12 h 30), ouvre le *Planificateur de tâches*,
-  double-clique sur la tâche, onglet *Paramètres* : coche « Exécuter la tâche dès que possible après un
-  démarrage planifié manqué ».
+- **Automatiser** (Windows) : double-clique **une fois** sur `outils\programmer_sauvegarde.bat`. Il programme la
+  sauvegarde tous les jours à 12 h 30, la lance aussitôt et affiche la fin du journal (la dernière ligne doit
+  commencer par `OK`). La tâche tourne aussi sur batterie et rattrape une exécution manquée. Résultats dans
+  `sauvegardes-labo\journal.txt`. À relancer si le dossier de l'appli est déplacé.
 - **Dossier ailleurs** (clé USB, OneDrive…) : `python outils/sauvegarde.py --dossier "D:\Sauvegardes"`.
+
+## 9. Clé secrète exposée : que faire
+
+La clé secrète donne tous les droits sur la base. Si elle a été publiée (même dans un fichier supprimé depuis :
+l'historique Git le conserve), il faut la **remplacer**, dans cet ordre pour ne pas couper l'appli :
+
+1. Supabase → **Project Settings → API Keys** : créer une clé secrète (`sb_secret_…`).
+2. Streamlit Cloud → **Settings → Secrets** : la mettre dans `supabase_key`, puis vérifier que l'appli s'ouvre.
+3. Même remplacement dans `.streamlit/secrets.toml` sur l'ordinateur (sauvegarde).
+4. Supabase → **API Keys**, anciennes clés (*Legacy*) : les **désactiver**.
+
+## 10. Tests automatiques
+
+`pip install pytest` puis `python -m pytest tests` (dans le dossier de l'appli) : ouvre toutes les pages dans les deux
+modes et vérifie les calculs sur une fausse base en mémoire. Aucun accès à Supabase.

@@ -1,7 +1,7 @@
 import streamlit as st
 import time
 import database as db
-from common import verifier_config, exiger_admin
+from common import verifier_config, exiger_admin, style_bouton_photo
 
 verifier_config()
 exiger_admin()
@@ -14,20 +14,7 @@ if "photo_uploader_key" not in st.session_state:
     st.session_state.photo_uploader_key = 0
 
 st.markdown("**Photo de l'article ou de l'étiquette**")
-st.markdown("""
-<style>
-[data-testid="stFileUploaderDropzoneInstructions"] { display: none !important; }
-[data-testid="stFileUploaderDropzone"] [data-testid="stIconMaterial"] { display: none !important; }
-[data-testid="stFileUploaderDropzone"] button p { font-size: 0; }
-[data-testid="stFileUploaderDropzone"] button p::after {
-    content: "📷 Prendre ou importer une photo";
-    font-size: 1rem;
-    font-weight: 600;
-}
-[data-testid="stFileUploaderDropzone"] { justify-content: center !important; padding: 0.5rem !important; }
-[data-testid="stFileUploaderDropzone"] button { width: 100%; padding: 0.75rem !important; }
-</style>
-""", unsafe_allow_html=True)
+style_bouton_photo("photo_upload_", "📷 Prendre ou importer une photo")
 photo_upload = st.file_uploader(
     "📷 Prendre ou importer une photo", type=["jpg", "jpeg", "png"],
     key=f"photo_upload_{st.session_state.photo_uploader_key}",
@@ -36,7 +23,8 @@ photo_upload = st.file_uploader(
 if photo_upload is not None:
     st.image(photo_upload, width=150, caption="Photo sélectionnée")
 
-with st.form("ajout_form", clear_on_submit=True):
+# Formulaire vidé seulement après un ajout réussi (nouveau numéro) : un oubli n'efface plus la saisie.
+with st.form(f"ajout_form_{st.session_state.photo_uploader_key}"):
     c1, c2 = st.columns(2)
     with c1:
         nom = st.text_input("Nom de l'article *")
@@ -58,7 +46,7 @@ with st.form("ajout_form", clear_on_submit=True):
         cc1, cc2 = st.columns(2)
         with cc1:
             numero_cas = st.text_input("Numéro CAS", placeholder="ex : 64-17-5")
-            date_input = st.date_input("Date de péremption", value=None)
+            date_input = st.date_input("Date de péremption", value=None, format="DD/MM/YYYY")
             date_perempt = date_input.isoformat() if date_input else None
         with cc2:
             pictos = st.multiselect("Pictogrammes de danger (SGH)", db.PICTOGRAMMES_GHS)
@@ -70,7 +58,7 @@ with st.form("ajout_form", clear_on_submit=True):
     submit = st.form_submit_button("✅ Ajouter à l'inventaire", width="stretch")
 
 if submit:
-    if not nom or not salle:
+    if not nom.strip() or not salle.strip():
         st.error("Merci de renseigner au minimum le **nom** et la **salle**.")
     else:
         photo_path = None

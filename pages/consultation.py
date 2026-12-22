@@ -1,7 +1,7 @@
 import streamlit as st
 import database as db
 from pictos import afficher_pictogrammes
-from common import verifier_config, est_admin
+from common import verifier_config, est_admin, style_bouton_photo
 
 verifier_config()
 
@@ -15,7 +15,7 @@ with f2:
     salles = db.obtenir_salles()
     salle = st.selectbox("Salle", ["Toutes"] + salles)
 with f3:
-    recherche = st.text_input("Rechercher un article (nom)")
+    recherche = st.text_input("Rechercher (nom, n° CAS, armoire, notes)")
 
 articles = db.obtenir_articles(categorie=categorie, salle=salle, recherche=recherche or None)
 
@@ -31,7 +31,7 @@ else:
         par_cat.setdefault(a["categorie"], []).append(a)
 
     for cat, items in par_cat.items():
-        with st.expander(f"**{cat}** ({len(items)})", expanded=(categorie != "Toutes")):
+        with st.expander(f"**{cat}** ({len(items)})", expanded=(categorie != "Toutes" or bool(recherche))):
             for a in items:
                 cols = st.columns([1, 3, 2, 2, 1])
                 with cols[0]:
@@ -51,7 +51,7 @@ else:
                         if a["numero_cas"]:
                             infos.append(f"CAS : {a['numero_cas']}")
                         if a["date_peremption"]:
-                            infos.append(f"Péremption : {a['date_peremption']}")
+                            infos.append(f"Péremption : {db.date_fr(a['date_peremption'])}")
                         if infos:
                             st.caption(" • ".join(infos))
                         if a["pictogrammes"]:
@@ -80,12 +80,15 @@ if est_admin() and "edit_article_id" in st.session_state:
             c1, c2 = st.columns(2)
             with c1:
                 nom = st.text_input("Nom", value=article["nom"])
-                categorie_e = st.selectbox("Catégorie", db.CATEGORIES,
-                                            index=db.CATEGORIES.index(article["categorie"]))
-                if article["categorie"] == db.CATEGORIE_CHIMIE:
+                cats = db.CATEGORIES + ([article["categorie"]] if article["categorie"] not in db.CATEGORIES else [])
+                categorie_e = st.selectbox("Catégorie", cats, index=cats.index(article["categorie"]))
+                decimales = (article["categorie"] == db.CATEGORIE_CHIMIE
+                             or float(article["quantite"] or 0) != int(float(article["quantite"] or 0)))
+                if decimales:
+                    unites_possibles = db.UNITES_CHIMIE if article["categorie"] == db.CATEGORIE_CHIMIE else []
                     quantite = st.number_input("Quantité", min_value=0.0, value=float(article["quantite"] or 0),
                                                step=0.1, format="%g")
-                    unites = list(db.UNITES_CHIMIE)
+                    unites = list(unites_possibles) or ["unité(s)"]
                     if article["unite"] and article["unite"] not in unites:
                         unites.append(article["unite"])
                     unite = st.selectbox("Unité", unites,
@@ -112,7 +115,7 @@ if est_admin() and "edit_article_id" in st.session_state:
                             val_date = dt.datetime.strptime(article["date_peremption"], "%Y-%m-%d").date()
                         except ValueError:
                             val_date = None
-                    date_input = st.date_input("Date de péremption", value=val_date)
+                    date_input = st.date_input("Date de péremption", value=val_date, format="DD/MM/YYYY")
                     date_perempt = date_input.isoformat() if date_input else None
                 with cc2:
                     deja = (article["pictogrammes"] or "").split(", ") if article["pictogrammes"] else []
@@ -128,20 +131,7 @@ if est_admin() and "edit_article_id" in st.session_state:
             notice_upload = st.file_uploader("📄 Remplacer/ajouter la notice (PDF)", type=["pdf"],
                                               key=f"notice_edit_{article['id']}")
 
-            st.markdown("""
-            <style>
-            [data-testid="stFileUploaderDropzoneInstructions"] { display: none !important; }
-            [data-testid="stFileUploaderDropzone"] [data-testid="stIconMaterial"] { display: none !important; }
-            [data-testid="stFileUploaderDropzone"] button p { font-size: 0; }
-            [data-testid="stFileUploaderDropzone"] button p::after {
-                content: "📷 Reprendre ou importer une photo";
-                font-size: 1rem;
-                font-weight: 600;
-            }
-            [data-testid="stFileUploaderDropzone"] { justify-content: center !important; padding: 0.5rem !important; }
-            [data-testid="stFileUploaderDropzone"] button { width: 100%; padding: 0.75rem !important; }
-            </style>
-            """, unsafe_allow_html=True)
+            style_bouton_photo("photo_edit_", "📷 Reprendre ou importer une photo")
             nouvelle_photo = st.file_uploader("📷 Reprendre ou importer une photo (optionnel)",
                                                type=["jpg", "jpeg", "png"], key=f"photo_edit_{article['id']}",
                                                label_visibility="collapsed")
@@ -153,7 +143,7 @@ if est_admin() and "edit_article_id" in st.session_state:
 
         if enregistrer:
             maj = dict(
-                nom=nom, categorie=categorie_e, quantite=(float(quantite) if article["categorie"] == db.CATEGORIE_CHIMIE else int(quantite)), unite=unite,
+                nom=nom, categorie=categorie_e, quantite=(float(quantite) if decimales else int(quantite)), unite=unite,
                 salle=salle_e, armoire=armoire_e, notes=notes,
                 numero_cas=numero_cas if categorie_e == db.CATEGORIE_CHIMIE else None,
                 pictogrammes=pictos_str if categorie_e == db.CATEGORIE_CHIMIE else None,

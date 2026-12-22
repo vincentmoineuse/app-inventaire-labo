@@ -81,6 +81,21 @@ def afficher_connexion():
     st.stop()
 
 
+def style_bouton_photo(cle, texte):
+    """Habille en gros bouton le sélecteur de PHOTO dont la clé Streamlit commence par « cle »
+    (et lui seul : les sélecteurs de PDF de la même page gardent leur libellé)."""
+    z = f'[class*="st-key-{cle}"] [data-testid="stFileUploaderDropzone"]'
+    st.markdown(f"""<style>
+{z} [data-testid="stFileUploaderDropzoneInstructions"],
+[class*="st-key-{cle}"] [data-testid="stFileUploaderDropzoneInstructions"],
+{z} [data-testid="stIconMaterial"] {{ display: none !important; }}
+{z} {{ justify-content: center !important; padding: 0.5rem !important; }}
+{z} button {{ width: 100%; padding: 0.75rem !important; }}
+{z} button p {{ font-size: 0; }}
+{z} button p::after {{ content: "{texte}"; font-size: 1rem; font-weight: 600; }}
+</style>""", unsafe_allow_html=True)
+
+
 def verifier_config():
     """À appeler en haut de chaque page. Affiche un message clair si la
     configuration Supabase n'est pas encore renseignée, plutôt qu'une
@@ -96,6 +111,8 @@ def verifier_config():
             "renseignement des *Secrets* dans Streamlit Cloud)."
         )
         st.stop()
+    except db.BaseInjoignable:
+        raise          # message et bouton « Réessayer » affichés par app.py
     except Exception as e:
         st.error(f"⚙️ Impossible de contacter Supabase : {e}")
         st.stop()

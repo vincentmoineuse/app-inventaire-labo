@@ -1,25 +1,17 @@
-"""Page Streamlit : fiches FDS synthétiques (une fiche par produit chimique).
-
-À placer avec fds_synth.py, clp_textes.py et le dossier pictos/ dans ton appli,
-puis déclarer la page dans st.navigation, par exemple :
-    st.Page("fiches_fds.py", title="Fiches FDS")
-
-Dépendances : streamlit, supabase, reportlab, qrcode[pil]
-Secrets attendus (adapte get_client() si ton appli a déjà un client Supabase) :
-    SUPABASE_URL, SUPABASE_KEY
-"""
+"""Page Streamlit : fiches FDS synthétiques (une fiche par produit chimique)."""
 import datetime
 import re
 
 import streamlit as st
-from supabase import create_client
 
-from common import est_admin
+import database as db
+from common import est_admin, verifier_config
 from pictos import afficher_pictogrammes
-from clp_textes import H_TEXTES, P_TEXTES, texte_h, texte_p
+from clp_textes import H_TEXTES, P_TEXTES, texte_p
 from extraire_fds import extraire, traiter_article
 from fds_synth import fiche_depuis_ligne, generer_pdf
 
+verifier_config()
 ADMIN = est_admin()
 
 PICTOS = {
@@ -35,59 +27,33 @@ PICTOS = {
 }
 
 
-@st.cache_resource
-def get_client():
-    def secret(*noms):
-        for n in noms:
-            try:
-                if n in st.secrets:
-                    return st.secrets[n]
-                if "supabase" in st.secrets and n in st.secrets["supabase"]:
-                    return st.secrets["supabase"][n]
-            except Exception:
-                pass
-        return None
-
-    url = secret("supabase_url", "SUPABASE_URL", "url")
-    cle = secret("supabase_key", "SUPABASE_KEY", "key")
-    if not (url and cle):
-        st.error("Identifiants Supabase introuvables dans les secrets de l'appli "
-                 "(attendus : supabase_url et supabase_key).")
-        st.stop()
-    return create_client(url, cle)
-
-
 def pictos_depuis_texte(txt):
     """'GHS05 - Corrosif, GHS07 - Nocif / Irritant' -> ['GHS05', 'GHS07']"""
     return sorted(set(re.findall(r"GHS0[1-9]", txt or "")))
 
 
 def charger_produits():
-    r = (get_client().table("articles")
-         .select("id, nom, numero_cas, pictogrammes, fds_path")
-         .eq("categorie", "Produits chimiques").eq("actif", True)
-         .order("nom").execute())
-    return r.data
+    return db.obtenir_articles(categorie=db.CATEGORIE_CHIMIE)     # déjà en cache : aucune requête
 
 
 def charger_fiche(article_id):
-    r = (get_client().table("fds_synthese").select("*")
-         .eq("article_id", article_id).limit(1).execute())
-    return r.data[0] if r.data else None
+    lignes = db.lire(lambda: db._get_client().table("fds_synthese").select("*")
+                     .eq("article_id", article_id).limit(1).execute())
+    return lignes[0] if lignes else None
 
 
 def enregistrer(article_id, valeurs, valider=False):
     if not est_admin():
         raise PermissionError("Action réservée à l'administrateur.")
     valeurs = dict(valeurs, article_id=article_id,
-                   updated_at=datetime.datetime.utcnow().isoformat())
+                   updated_at=db.maintenant_iso())
     if valider:
         valeurs["statut"] = "valide"
-        valeurs["valide_le"] = datetime.datetime.utcnow().isoformat()
+        valeurs["valide_le"] = db.maintenant_iso()
     else:
         valeurs["statut"] = "brouillon"
         valeurs["valide_le"] = None
-    get_client().table("fds_synthese").upsert(valeurs, on_conflict="article_id").execute()
+    db._get_client().table("fds_synthese").upsert(valeurs, on_conflict="article_id").execute()
 
 
 def afficher_lecture(choix, fiche):
@@ -126,8 +92,8 @@ st.title("Fiches FDS synthétiques")
 produits = charger_produits()
 if not ADMIN:
     # Les visiteurs ne voient que les fiches relues et validées.
-    valides = {f["article_id"] for f in get_client().table("fds_synthese").select("article_id")
-               .eq("statut", "valide").execute().data}
+    valides = {f["article_id"] for f in db.lire(lambda: db._get_client().table("fds_synthese")
+                                                .select("article_id").eq("statut", "valide").execute())}
     produits = [p for p in produits if p["id"] in valides]
     if not produits:
         st.info("Aucune fiche validée pour le moment.")
@@ -161,7 +127,7 @@ if choix.get("fds_path"):
     st.markdown(f"[Ouvrir la FDS officielle]({choix['fds_path']})")
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner="Lecture de la FDS…", max_entries=30)
 def extraits_fds(url, nom):
     return extraire(url, nom)
 
@@ -170,11 +136,13 @@ if choix.get("fds_path"):
     if not fiche and st.button("Pré-remplir depuis la FDS officielle"):
         with st.spinner("Lecture de la FDS…"):
             try:
-                traiter_article(get_client(), choix)
+                traiter_article(db._get_client(), choix)
                 st.rerun()
             except Exception as e:
                 st.error(f"FDS illisible ou introuvable : {e}")
-    with st.expander("Extraits de la FDS (rubriques 4, 6, 7, 8, 10, 13) pour rédiger les consignes"):
+    # À la demande seulement : l'extraction télécharge le PDF depuis Supabase (quota de trafic).
+    if st.toggle("Afficher les extraits de la FDS (rubriques 4, 6, 7, 8, 10, 13) pour rédiger les consignes",
+                 key=f"extraits_{choix['id']}"):
         try:
             res = extraits_fds(choix["fds_path"], choix["nom"])
             for a in res["avertissements"]:
@@ -200,10 +168,14 @@ with st.form(k):
 
     h_def = [x["code"] for x in (fiche.get("mentions_h") or [])]
     p_def = [x["code"] for x in (fiche.get("mentions_p") or [])]
-    h_codes = st.multiselect("Mentions H", list(H_TEXTES), default=[c for c in h_def if c in H_TEXTES],
-                             format_func=lambda c: f"{c} {H_TEXTES[c][:60]}")
-    p_codes = st.multiselect("Mentions P", list(P_TEXTES), default=[c for c in p_def if c in P_TEXTES],
-                             format_func=lambda c: f"{c} {P_TEXTES[c][:60]}")
+    # Les codes de la fiche absents du tableau (ex. P304+P340+P310) sont ajoutés aux choix : sinon ils
+    # disparaîtraient de la fiche, sans avertissement, dès le premier enregistrement.
+    h_textes = {**{x["code"]: x.get("texte") or "" for x in (fiche.get("mentions_h") or [])}, **H_TEXTES}
+    p_textes = {**{x["code"]: x.get("texte") or texte_p(x["code"]) for x in (fiche.get("mentions_p") or [])}, **P_TEXTES}
+    h_codes = st.multiselect("Mentions H", list(h_textes), default=h_def,
+                             format_func=lambda c: f"{c} {h_textes[c][:60]}")
+    p_codes = st.multiselect("Mentions P", list(p_textes), default=p_def,
+                             format_func=lambda c: f"{c} {p_textes[c][:60]}")
 
     epi_txt = st.text_area("EPI (un par ligne)", "\n".join(fiche.get("epi") or []), height=100)
 
@@ -230,8 +202,8 @@ if brouillon or valider:
     enregistrer(choix["id"], {
         "nom_affichage": nom, "formule": formule, "cas": cas, "concentration": conc,
         "mention": mention or None, "pictos": pictos,
-        "mentions_h": [{"code": c, "texte": texte_h(c)} for c in h_codes],
-        "mentions_p": [{"code": c, "texte": texte_p(c)} for c in p_codes],
+        "mentions_h": [{"code": c, "texte": h_textes[c]} for c in h_codes],
+        "mentions_p": [{"code": c, "texte": p_textes[c]} for c in p_codes],
         "epi": [e.strip() for e in epi_txt.splitlines() if e.strip()],
         "premiers_secours": [{"titre": t, "texte": v} for t, v in secours.items() if v],
         "stockage": stockage, "incompatibilites": incompat,
@@ -239,7 +211,7 @@ if brouillon or valider:
         "fds_source_url": fds_url or None,
         "fds_date": fds_date.isoformat() if fds_date else None,
     }, valider=valider)
-    st.success("Fiche validée" if valider else "Brouillon enregistré")
+    st.toast("✅ Fiche validée" if valider else "✅ Brouillon enregistré")
     st.rerun()
 
 if fiche:
