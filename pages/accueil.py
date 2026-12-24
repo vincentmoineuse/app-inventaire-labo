@@ -29,8 +29,21 @@ with c1:
             [{"Catégorie": r["categorie"], "Nombre d'articles": r["n"], "Quantité totale": r["qte"]}
              for r in stats["par_categorie"]]
         )
-        st.bar_chart(df.set_index("Catégorie")["Nombre d'articles"])
-        st.dataframe(df, width="stretch", hide_index=True)
+        # Nom de colonne SANS apostrophe : sinon le graphique reste vide (erreur du moteur Vega).
+        st.bar_chart(df.rename(columns={"Nombre d'articles": "Articles"}).set_index("Catégorie")["Articles"])
+        # Ligne TOTAL ajoutée au tableau seulement (pas au graphique) ; hauteur calculée pour qu'elle
+        # soit toujours visible, sans faire défiler.
+        total = pd.DataFrame([{"Catégorie": "TOTAL", "Nombre d'articles": stats["total"],
+                               "Quantité totale": stats["quantite_totale"]}])
+        tableau = pd.concat([df, total], ignore_index=True)
+        st.dataframe(
+            tableau.style.apply(lambda l: ["font-weight: bold; background-color: rgba(128,128,128,0.18)"
+                                           if l.name == len(df) else ""] * len(l), axis=1),
+            width="stretch", hide_index=True, height=35 * (len(tableau) + 1) + 3,
+            column_config={"Quantité totale": st.column_config.NumberColumn(format="%g")})
+        if stats["hors_total"]:
+            st.caption(f"Quantités en pièces. {stats['hors_total']} article(s) mesuré(s) en L, mL, kg ou g ne sont pas "
+                       "comptés dans les quantités : ces unités ne s'additionnent pas.")
     else:
         st.info("Aucun article enregistré pour le moment. Rends-toi dans **➕ Ajouter un article** pour commencer.")
 

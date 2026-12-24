@@ -361,13 +361,17 @@ def obtenir_salles():
 def statistiques():
     articles = [a for a in _tous_les_articles() if a.get("actif", True)]
     total = len(articles)
-    par_cat = {}
+    par_cat, mesures = {}, 0
     for a in articles:
         c = a.get("categorie", "?")
         if c not in par_cat:
             par_cat[c] = {"categorie": c, "n": 0, "qte": 0}
         par_cat[c]["n"] += 1
-        par_cat[c]["qte"] += a.get("quantite") or 0
+        # Litres, millilitres, kilos et grammes ne s'additionnent ni entre eux ni avec des pièces.
+        if a.get("unite") in UNITES_CHIMIE:
+            mesures += bool(a.get("quantite"))
+        else:
+            par_cat[c]["qte"] += a.get("quantite") or 0
     par_categorie = sorted(par_cat.values(), key=lambda r: r["n"], reverse=True)
 
     peremption_proche = []
@@ -383,7 +387,8 @@ def statistiques():
                 peremption_proche.append(a)
     peremption_proche.sort(key=lambda a: a["date_peremption"])
 
-    return {"total": total, "par_categorie": par_categorie, "peremption_proche": peremption_proche}
+    return {"total": total, "quantite_totale": sum(r["qte"] for r in par_categorie),
+            "hors_total": mesures, "par_categorie": par_categorie, "peremption_proche": peremption_proche}
 
 
 # ---------- SESSIONS D'INVENTAIRE ----------

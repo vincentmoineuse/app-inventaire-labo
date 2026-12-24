@@ -99,3 +99,13 @@ def test_pdf_fds_charge_ne_recouvre_pas_les_urgences():
     for f in (FICHE_DEMO, lourde):
         assert not _dessiner(f, 1)[1] and _dessiner(f, 0.6)[1]
         assert generer_pdf(f).startswith(b"%PDF")
+
+
+def test_accueil_ligne_total(client):
+    client.base["articles"][1].update(quantite=2.5, unite="L")      # non additionnable avec des pièces
+    at = ouvrir("accueil", "lecture")
+    assert not at.exception
+    t = at.dataframe[0].value
+    assert list(t.iloc[-1]) == ["TOTAL", 4, 3.5]
+    assert t["Nombre d'articles"][:-1].sum() == 4 and t["Quantité totale"][:-1].sum() == 3.5
+    assert any("1 article(s) mesuré(s)" in c.value for c in at.caption)
