@@ -29,9 +29,7 @@ with c1:
             [{"Catégorie": r["categorie"], "Nombre d'articles": r["n"], "Quantité totale": r["qte"]}
              for r in stats["par_categorie"]]
         )
-        # Nom de colonne SANS apostrophe : sinon le graphique reste vide (erreur du moteur Vega).
-        st.bar_chart(df.rename(columns={"Nombre d'articles": "Articles"}).set_index("Catégorie")["Articles"])
-        # Ligne TOTAL ajoutée au tableau seulement (pas au graphique) ; hauteur calculée pour qu'elle
+        # Ligne TOTAL en bas du tableau ; hauteur calculée pour qu'elle
         # soit toujours visible, sans faire défiler.
         total = pd.DataFrame([{"Catégorie": "TOTAL", "Nombre d'articles": stats["total"],
                                "Quantité totale": stats["quantite_totale"]}])
